@@ -9,12 +9,15 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    env:
+      PAGES_ARTIFACT_NAME: github-pages-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,7 +26,34 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: preview   # ⭐ 只部署这里！
+          path: preview
+          name: ${{ env.PAGES_ARTIFACT_NAME }}
+
+      - name: Wait for Pages artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          deadline=$((SECONDS + 90))
+          while (( SECONDS < deadline )); do
+            if count=$(gh api --method GET \
+              "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" \
+              -f name="$PAGES_ARTIFACT_NAME" \
+              --jq '[.artifacts[] | select(.expired == false)] | length'); then
+              if [[ "$count" == "1" ]]; then
+                echo "Pages artifact is available."
+                exit 0
+              fi
+              echo "Matching artifacts: $count"
+            else
+              echo "Artifact lookup failed; retrying."
+            fi
+            sleep 5
+          done
+          echo "::error::Pages artifact did not become uniquely available within 90 seconds."
+          exit 1
 
       - name: Deploy to GitHub Pages
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT_NAME }}
